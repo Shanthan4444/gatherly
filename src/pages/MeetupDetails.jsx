@@ -3,13 +3,14 @@ import { useParams, useNavigate, Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { RegisterModal } from '../components/RegisterModal'
+import { MessageModal } from '../components/MessageModal'
 import { Avatar } from '../components/ui/Avatar'
 import { Spinner, PageLoader } from '../components/ui/Spinner'
 import { EmptyState } from '../components/ui/EmptyState'
 import {
   Calendar, Clock, MapPin, Users, User, ExternalLink,
   CheckCircle2, UserCheck, AlertCircle, ChevronRight,
-  UserX, Briefcase, Building2, Heart
+  UserX, Briefcase, Building2, Heart, MessageSquare, UserPlus
 } from 'lucide-react'
 import {
   formatDate, formatTime, isDeadlinePassed, seatsRemaining
@@ -28,6 +29,8 @@ export default function MeetupDetails() {
   const [loading,      setLoading]      = useState(true)
   const [checkingIn,   setCheckingIn]   = useState(false)
   const [showRegModal, setShowRegModal] = useState(false)
+  const [showMsg,      setShowMsg]      = useState(false)
+  const [msgRecipient, setMsgRecipient] = useState(null)
   const [activeTab,    setActiveTab]    = useState('registered') // 'registered' | 'checked-in'
 
   const fetchData = useCallback(async () => {
@@ -162,8 +165,8 @@ export default function MeetupDetails() {
               <TabBtn label={`Registered Members (${registrations.length})`} active={activeTab === 'registered'} onClick={() => setActiveTab('registered')} />
               <TabBtn
                 label={
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse inline-block" />
+                  <span style={{ display:'flex', alignItems:'center', gap:'0.375rem' }}>
+                    <span style={{ width:'7px', height:'7px', borderRadius:'50%', background:'#34d399', display:'inline-block', animation:'pulse 1.5s ease-in-out infinite' }} />
                     Live Check-Ins ({attendance.length})
                   </span>
                 }
@@ -172,17 +175,32 @@ export default function MeetupDetails() {
               />
             </div>
 
+            {/* Live count banner */}
+            {activeTab === 'checked-in' && attendance.length > 0 && (
+              <div style={{
+                display:'flex', alignItems:'center', gap:'0.75rem',
+                padding:'0.75rem 1rem', borderRadius:'12px', marginBottom:'1.25rem',
+                background:'rgba(16,185,129,0.08)', border:'1px solid rgba(16,185,129,0.2)',
+              }}>
+                <div style={{ width:'8px', height:'8px', borderRadius:'50%', background:'#34d399', flexShrink:0, animation:'pulse 1.5s ease-in-out infinite' }} />
+                <p style={{ fontSize:'0.875rem', fontWeight:700, color:'#34d399' }}>
+                  {attendance.length} {attendance.length === 1 ? 'person' : 'people'} currently checked in
+                </p>
+              </div>
+            )}
+
             {activeTab === 'registered' ? (
               registrations.length === 0 ? (
                 <EmptyState icon={Users} title="No registrations yet" description="Be the first to register for this meetup." />
               ) : (
-                <div className="space-y-3 stagger">
+                <div style={{ display:'flex', flexDirection:'column', gap:'0.5rem' }}>
                   {registrations.map((reg, i) => (
-                    <AttendeeRow key={reg.id} person={reg.profiles} index={i} extra={
-                      <span className={`badge text-xs ${reg.status === 'checked_in' ? 'badge-success' : 'badge-primary'}`}>
-                        {reg.status === 'checked_in' ? 'Checked In' : 'Registered'}
-                      </span>
-                    } />
+                    <AttendeeRow
+                      key={reg.id} person={reg.profiles} index={i}
+                      currentUserId={user?.id}
+                      onMessage={(p) => { setMsgRecipient(p); setShowMsg(true) }}
+                      badge={<span className={`badge text-xs ${reg.status === 'checked_in' ? 'badge-success' : 'badge-primary'}`}>{reg.status === 'checked_in' ? 'Checked In' : 'Registered'}</span>}
+                    />
                   ))}
                 </div>
               )
@@ -190,13 +208,14 @@ export default function MeetupDetails() {
               attendance.length === 0 ? (
                 <EmptyState icon={UserCheck} title="No check-ins yet" description="Check-ins will appear here in real-time." />
               ) : (
-                <div className="space-y-3 stagger">
+                <div style={{ display:'flex', flexDirection:'column', gap:'0.5rem' }}>
                   {attendance.map((att, i) => (
-                    <AttendeeRow key={att.id} person={att.profiles} index={i} extra={
-                      <span className="badge badge-success text-xs flex items-center gap-1">
-                        <CheckCircle2 size={10} /> Present
-                      </span>
-                    } />
+                    <AttendeeRow
+                      key={att.id} person={att.profiles} index={i}
+                      currentUserId={user?.id}
+                      onMessage={(p) => { setMsgRecipient(p); setShowMsg(true) }}
+                      badge={<span className="badge badge-success text-xs" style={{ display:'flex', alignItems:'center', gap:'4px' }}><CheckCircle2 size={10} /> Present</span>}
+                    />
                   ))}
                 </div>
               )
@@ -338,6 +357,12 @@ export default function MeetupDetails() {
         meetup={meetup}
         onSuccess={fetchData}
       />
+
+      <MessageModal
+        isOpen={showMsg}
+        onClose={() => { setShowMsg(false); setMsgRecipient(null) }}
+        recipient={msgRecipient}
+      />
     </div>
   )
 }
@@ -364,35 +389,131 @@ function MetaItem({ icon: Icon, label, value, link }) {
   )
 }
 
-function AttendeeRow({ person, extra, index }) {
+function AttendeeRow({ person, badge, index, currentUserId, onMessage }) {
+  const [connStatus, setConnStatus] = useState(null)
+  const [connecting, setConnecting] = useState(false)
+  const { user } = useAuth()
+
+  useEffect(() => {
+    async function checkConn() {
+      if (!user || !person?.id || user.id === person.id) return
+      const { data } = await supabase
+        .from('connections')
+        .select('status')
+        .or(`and(requester_id.eq.${user.id},receiver_id.eq.${person.id}),and(requester_id.eq.${person.id},receiver_id.eq.${user.id})`)
+        .maybeSingle()
+      setConnStatus(data?.status || null)
+    }
+    checkConn()
+  }, [person?.id, user])
+
+  async function handleConnect(e) {
+    e.preventDefault()
+    e.stopPropagation()
+    if (!user) { toast.error('Sign in to connect'); return }
+    setConnecting(true)
+    try {
+      const { error } = await supabase.from('connections').insert({
+        requester_id: user.id, receiver_id: person.id, status: 'pending',
+      })
+      if (error) throw error
+      setConnStatus('pending')
+      toast.success('Connection request sent!')
+    } catch (err) {
+      toast.error(err.message || 'Could not connect')
+    } finally { setConnecting(false) }
+  }
+
   if (!person) return null
+  const isSelf = currentUserId === person.id
+
   return (
-    <div
-      className="flex items-center gap-3 p-3 rounded-xl hover:bg-white/4 transition-all animate-fade-in-up"
-      style={{ animationDelay: `${index * 40}ms`, animationFillMode: 'both', opacity: 0 }}
-    >
-      <Avatar src={person.profile_picture} name={person.full_name} size="sm" />
-      <div className="flex-1 min-w-0">
-        <p className="text-sm font-semibold text-slate-200 truncate">{person.full_name}</p>
-        <div className="flex items-center gap-3 mt-0.5 flex-wrap">
+    <div className="animate-fade-in-up" style={{
+      animationDelay: `${index * 40}ms`, animationFillMode: 'both', opacity: 0,
+      display: 'flex', alignItems: 'center', gap: '0.75rem',
+      padding: '0.75rem', borderRadius: '14px',
+      background: 'rgba(255,255,255,0.02)', border: '1px solid transparent',
+      transition: 'all 0.2s',
+    }}
+    onMouseEnter={e => { e.currentTarget.style.background = 'rgba(99,102,241,0.05)'; e.currentTarget.style.borderColor = 'rgba(99,102,241,0.15)' }}
+    onMouseLeave={e => { e.currentTarget.style.background = 'rgba(255,255,255,0.02)'; e.currentTarget.style.borderColor = 'transparent' }}>
+
+      {/* Avatar → links to profile */}
+      <Link to={`/members/${person.id}`} style={{ flexShrink: 0, textDecoration: 'none' }}>
+        <Avatar src={person.profile_picture} name={person.full_name} size="sm" />
+      </Link>
+
+      {/* Info */}
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <Link to={`/members/${person.id}`} style={{ textDecoration: 'none' }}>
+          <p style={{ fontSize: '0.875rem', fontWeight: 700, color: '#e2e8f0', marginBottom: '3px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {person.full_name}
+          </p>
+        </Link>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.625rem' }}>
           {person.profession && (
-            <span className="text-xs text-slate-500 flex items-center gap-1">
-              <Briefcase size={10} /> {person.profession}
+            <span style={{ display:'flex', alignItems:'center', gap:'4px', fontSize:'0.72rem', color:'#64748b' }}>
+              <Briefcase size={9} /> {person.profession}
             </span>
           )}
           {person.company && (
-            <span className="text-xs text-slate-500 flex items-center gap-1">
-              <Building2 size={10} /> {person.company}
+            <span style={{ display:'flex', alignItems:'center', gap:'4px', fontSize:'0.72rem', color:'#64748b' }}>
+              <Building2 size={9} /> {person.company}
             </span>
           )}
           {person.looking_for && (
-            <span className="text-xs text-slate-500 flex items-center gap-1">
-              <Heart size={10} /> {person.looking_for}
+            <span style={{ display:'flex', alignItems:'center', gap:'4px', fontSize:'0.72rem', color:'#818cf8' }}>
+              <Heart size={9} /> {person.looking_for}
             </span>
           )}
         </div>
       </div>
-      {extra}
+
+      {/* Actions */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexShrink: 0 }}>
+        {badge}
+        {!isSelf && user && (
+          <>
+            {/* Message btn */}
+            <button
+              onClick={(e) => { e.preventDefault(); onMessage(person) }}
+              title="Send message"
+              style={{
+                width: '30px', height: '30px', borderRadius: '8px', border: 'none', cursor: 'pointer',
+                background: 'rgba(99,102,241,0.12)', color: '#818cf8',
+                display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'all 0.15s',
+              }}
+              onMouseEnter={e => { e.currentTarget.style.background = 'rgba(99,102,241,0.25)'; e.currentTarget.style.color = '#a5b4fc' }}
+              onMouseLeave={e => { e.currentTarget.style.background = 'rgba(99,102,241,0.12)'; e.currentTarget.style.color = '#818cf8' }}>
+              <MessageSquare size={13} />
+            </button>
+
+            {/* Connect btn */}
+            {connStatus === 'accepted' ? (
+              <div title="Connected" style={{ width:'30px', height:'30px', borderRadius:'8px', background:'rgba(16,185,129,0.12)', color:'#34d399', display:'flex', alignItems:'center', justifyContent:'center' }}>
+                <UserCheck size={13} />
+              </div>
+            ) : connStatus === 'pending' ? (
+              <div title="Request sent" style={{ width:'30px', height:'30px', borderRadius:'8px', background:'rgba(245,158,11,0.12)', color:'#fbbf24', display:'flex', alignItems:'center', justifyContent:'center' }}>
+                <UserPlus size={13} />
+              </div>
+            ) : (
+              <button
+                onClick={handleConnect} disabled={connecting}
+                title="Send connection request"
+                style={{
+                  width: '30px', height: '30px', borderRadius: '8px', border: 'none', cursor: 'pointer',
+                  background: 'rgba(255,255,255,0.06)', color: '#94a3b8',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'all 0.15s',
+                }}
+                onMouseEnter={e => { e.currentTarget.style.background = 'rgba(99,102,241,0.15)'; e.currentTarget.style.color = '#a5b4fc' }}
+                onMouseLeave={e => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; e.currentTarget.style.color = '#94a3b8' }}>
+                {connecting ? <Spinner size="sm" /> : <UserPlus size={13} />}
+              </button>
+            )}
+          </>
+        )}
+      </div>
     </div>
   )
 }
