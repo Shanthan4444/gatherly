@@ -1,8 +1,9 @@
+import { useEffect, useState } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
-import { useState } from 'react'
 import { useAuth } from '../contexts/AuthContext'
+import { supabase } from '../lib/supabase'
 import { Avatar } from './ui/Avatar'
-import { LogOut, User, LayoutDashboard, PlusCircle, Menu, X, Star, ChevronDown } from 'lucide-react'
+import { LogOut, User, LayoutDashboard, PlusCircle, Menu, X, Star, ChevronDown, MessageSquare } from 'lucide-react'
 import toast from 'react-hot-toast'
 
 export function Navbar() {
@@ -11,6 +12,23 @@ export function Navbar() {
   const location  = useLocation()
   const [menuOpen, setMenuOpen] = useState(false)
   const [dropOpen, setDropOpen] = useState(false)
+  const [unread,   setUnread]   = useState(0)
+
+  // Poll unread messages count
+  useEffect(() => {
+    if (!user) return
+    async function fetchUnread() {
+      const { count } = await supabase
+        .from('messages')
+        .select('id', { count: 'exact', head: true })
+        .eq('receiver_id', user.id)
+        .eq('read', false)
+      setUnread(count || 0)
+    }
+    fetchUnread()
+    const interval = setInterval(fetchUnread, 30000)
+    return () => clearInterval(interval)
+  }, [user])
 
   async function handleSignOut() {
     try { await signOut(); navigate('/'); toast.success('Signed out') }
@@ -63,6 +81,28 @@ export function Navbar() {
               {link.label}
             </Link>
           ))}
+          {/* Messages link — only for logged in users */}
+          {user && (
+            <Link to="/messages" style={{
+              display: 'flex', alignItems: 'center', gap: '0.375rem',
+              padding: '0.5rem 0.875rem', borderRadius: '10px', position: 'relative',
+              fontSize: '0.875rem', fontWeight: 600, textDecoration: 'none', transition: 'all 0.15s',
+              color: isActive('/messages') ? '#a5b4fc' : '#64748b',
+              background: isActive('/messages') ? 'rgba(99,102,241,0.12)' : 'transparent',
+            }}>
+              <MessageSquare size={13} />
+              Messages
+              {unread > 0 && (
+                <span style={{
+                  position: 'absolute', top: '4px', right: '4px',
+                  minWidth: '16px', height: '16px', borderRadius: '999px',
+                  background: '#6366f1', color: 'white',
+                  fontSize: '0.6rem', fontWeight: 800,
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 3px',
+                }}>{unread}</span>
+              )}
+            </Link>
+          )}
         </div>
 
         {/* Right */}

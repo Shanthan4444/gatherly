@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import MemberProfile from './pages/MemberProfile'
+import Messages from './pages/Messages'
 import { Toaster } from 'react-hot-toast'
 import { AuthProvider } from './contexts/AuthContext'
 import { Navbar } from './components/Navbar'
@@ -25,6 +26,7 @@ export default function App() {
               <Route path="/"                element={<Home />} />
               <Route path="/meetups/:id"     element={<MeetupDetails />} />
               <Route path="/members/:id"     element={<MemberProfile />} />
+              <Route path="/messages"         element={<ProtectedRoute><Messages /></ProtectedRoute>} />
               <Route path="/login"  element={<GuestRoute><Login /></GuestRoute>} />
               <Route path="/signup" element={<GuestRoute><Signup /></GuestRoute>} />
               <Route path="/profile"         element={<ProtectedRoute><Profile /></ProtectedRoute>} />
